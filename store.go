@@ -2,6 +2,7 @@ package task
 
 import (
     "encoding/json"
+	"errors"
     "os"
 )
 
@@ -37,8 +38,8 @@ func (s *Store) Save() error {
 
 func (s *Store) Add(text string) error{
 	nextID := len(s.Tasks) + 1
-	s.Tasks = append(Tasks, Task{ID: nextID, Text: text, Done: false})
-	s.Save()
+	s.Tasks = append(s.Tasks, Task{ID: nextID, Text: text, Done: false})
+	return s.Save()
 }
 
 func (s *Store) Find(id int) (int, error) {
