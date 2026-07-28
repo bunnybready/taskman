@@ -1,9 +1,10 @@
-package task
+package main
 
 import (
     "encoding/json"
 	"errors"
     "os"
+	"time"
 )
 
 type Store struct {
@@ -36,9 +37,9 @@ func (s *Store) Save() error {
 }
 
 
-func (s *Store) Add(text string) error{
+func (s *Store) Add(text string, due *time.Time) error{
 	nextID := len(s.Tasks) + 1
-	s.Tasks = append(s.Tasks, Task{ID: nextID, Text: text, Done: false})
+	s.Tasks = append(s.Tasks, Task{ID: nextID, Text: text, Done: false, DueDate: due})
 	return s.Save()
 }
 

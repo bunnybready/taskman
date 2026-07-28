@@ -3,6 +3,8 @@ import(
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 )
 
 func main(){
@@ -24,8 +26,14 @@ if err != nil {
 }
 
 path := filepath.Join(home, ".taskman", "tasks.json")
-
 store := NewStore(path)
+dir := filepath.Join(home, ".taskman")
+err = os.MkdirAll(dir, 0755)
+if err != nil {
+    fmt.Println(err)
+    return
+}
+
 err = store.Load()
 if err != nil {
     fmt.Println(err)
@@ -51,7 +59,7 @@ func handleAdd(store *Store, args []string) {
 		return
 	}
 	text := strings.Join(args, " ")
-	err := store.Add(text)
+	err := store.Add(text, nil)
 	if err != nil {
 		fmt.Println(err)
 		return
