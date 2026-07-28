@@ -1,71 +1,175 @@
 package main
 
 import (
-    "encoding/json"
+	"encoding/json"
 	"errors"
-    "os"
-	"time"
+	"os"
+	"path/filepath"
+	"strings"
 )
 
 type Store struct {
-    Path  string
-    Tasks []Task
+	Path  string
+	Tasks []Task
 }
 
 func NewStore(path string) *Store {
-    return &Store{Path: path}
+	return &Store{Path: path}
 }
 
 func (s *Store) Load() error {
-    data, err := os.ReadFile(s.Path)
-    if os.IsNotExist(err) {
-        s.Tasks = []Task{}
-        return nil
-    }
-    if err != nil {
-        return err
-    }
-    return json.Unmarshal(data, &s.Tasks)
+	data, err := os.ReadFile(s.Path)
+	if os.IsNotExist(err) {
+		s.Tasks = []Task{}
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(data, &s.Tasks)
 }
 
 func (s *Store) Save() error {
-    data, err := json.MarshalIndent(s.Tasks, "", "  ")
-    if err != nil {
-        return err
-    }
-    return os.WriteFile(s.Path, data, 0644)
+	data, err := json.MarshalIndent(s.Tasks, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(s.Path), 0755); err != nil {
+		return err
+	}
+	return os.WriteFile(s.Path, data, 0644)
 }
 
-
-func (s *Store) Add(text string, due *time.Time) error{
-	nextID := len(s.Tasks) + 1
-	s.Tasks = append(s.Tasks, Task{ID: nextID, Text: text, Done: false, DueDate: due})
+func (s *Store) Add(text, dueDate, priority string, tags []string) error {
+	nextID := s.nextID()
+	s.Tasks = append(s.Tasks, Task{
+		ID:       nextID,
+		Text:     text,
+		Done:     false,
+		DueDate:  dueDate,
+		Priority: priority,
+		Tags:     tags,
+	})
 	return s.Save()
 }
 
+// nextID returns one more than the highest existing task ID so IDs stay
+// unique even after tasks are deleted.
+func (s *Store) nextID() int {
+	max := 0
+	for _, t := range s.Tasks {
+		if t.ID > max {
+			max = t.ID
+		}
+	}
+	return max + 1
+}
+
 func (s *Store) Find(id int) (int, error) {
-    for i := range s.Tasks {
-        if s.Tasks[i].ID == id {
-            return i, nil
-        }
-    }
-    return -1, errors.New("task not found")
+	for i := range s.Tasks {
+		if s.Tasks[i].ID == id {
+			return i, nil
+		}
+	}
+	return -1, errors.New("task not found")
+}
+
+// SetDue updates the due date of an existing task. An empty dueDate clears it.
+func (s *Store) SetDue(id int, dueDate string) error {
+	i, err := s.Find(id)
+	if err != nil {
+		return err
+	}
+	s.Tasks[i].DueDate = dueDate
+	return s.Save()
+}
+
+// SetPriority updates a task's priority. An empty value clears it.
+func (s *Store) SetPriority(id int, priority string) error {
+	i, err := s.Find(id)
+	if err != nil {
+		return err
+	}
+	s.Tasks[i].Priority = priority
+	return s.Save()
+}
+
+// Edit replaces a task's text.
+func (s *Store) Edit(id int, text string) error {
+	i, err := s.Find(id)
+	if err != nil {
+		return err
+	}
+	s.Tasks[i].Text = text
+	return s.Save()
+}
+
+// UpdateTags adds and removes tags on a task. Adds win over removes when a
+// tag appears in both, and duplicates are avoided.
+func (s *Store) UpdateTags(id int, add, remove []string) error {
+	i, err := s.Find(id)
+	if err != nil {
+		return err
+	}
+	t := &s.Tasks[i]
+	for _, r := range remove {
+		for j := 0; j < len(t.Tags); j++ {
+			if strings.EqualFold(t.Tags[j], r) {
+				t.Tags = append(t.Tags[:j], t.Tags[j+1:]...)
+				j--
+			}
+		}
+	}
+	for _, a := range add {
+		if !t.hasTag(a) {
+			t.Tags = append(t.Tags, a)
+		}
+	}
+	return s.Save()
 }
 
 func (s *Store) Complete(id int) error {
-    i, err := s.Find(id)
-    if err != nil {
-        return err
-    }
-    s.Tasks[i].Done = true
-    return s.Save()
+	i, err := s.Find(id)
+	if err != nil {
+		return err
+	}
+	s.Tasks[i].Done = true
+	return s.Save()
+}
+
+// Reopen marks a completed task as not done.
+func (s *Store) Reopen(id int) error {
+	i, err := s.Find(id)
+	if err != nil {
+		return err
+	}
+	s.Tasks[i].Done = false
+	return s.Save()
+}
+
+// ClearDone removes every completed task and returns how many were removed.
+func (s *Store) ClearDone() (int, error) {
+	kept := s.Tasks[:0]
+	removed := 0
+	for _, t := range s.Tasks {
+		if t.Done {
+			removed++
+			continue
+		}
+		kept = append(kept, t)
+	}
+	s.Tasks = kept
+	if removed == 0 {
+		return 0, nil
+	}
+	return removed, s.Save()
 }
 
 func (s *Store) Delete(id int) error {
-    i, err := s.Find(id)
-    if err != nil {
-        return err
-    }
-    s.Tasks = append(s.Tasks[:i], s.Tasks[i+1:]...)
-    return s.Save()
+	i, err := s.Find(id)
+	if err != nil {
+		return err
+	}
+	s.Tasks = append(s.Tasks[:i], s.Tasks[i+1:]...)
+	return s.Save()
 }
