@@ -53,6 +53,30 @@ func TestNextIDIsUniqueAfterDelete(t *testing.T) {
 	}
 }
 
+func TestSetDue(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.Add("task", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetDue(1, "2026-09-15"); err != nil {
+		t.Fatalf("SetDue: %v", err)
+	}
+	if got := s.Tasks[0].DueDate; got != "2026-09-15" {
+		t.Errorf("DueDate = %q, want 2026-09-15", got)
+	}
+	// Clearing sets it back to empty.
+	if err := s.SetDue(1, ""); err != nil {
+		t.Fatalf("SetDue clear: %v", err)
+	}
+	if got := s.Tasks[0].DueDate; got != "" {
+		t.Errorf("DueDate = %q, want empty after clear", got)
+	}
+	// Unknown ID is an error.
+	if err := s.SetDue(99, "2026-09-15"); err == nil {
+		t.Error("SetDue on unknown ID: expected error, got nil")
+	}
+}
+
 func TestOverdue(t *testing.T) {
 	yesterday := time.Now().AddDate(0, 0, -1).Format(dateLayout)
 	tomorrow := time.Now().AddDate(0, 0, 1).Format(dateLayout)

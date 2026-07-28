@@ -67,6 +67,16 @@ func (s *Store) Find(id int) (int, error) {
     return -1, errors.New("task not found")
 }
 
+// SetDue updates the due date of an existing task. An empty dueDate clears it.
+func (s *Store) SetDue(id int, dueDate string) error {
+    i, err := s.Find(id)
+    if err != nil {
+        return err
+    }
+    s.Tasks[i].DueDate = dueDate
+    return s.Save()
+}
+
 func (s *Store) Complete(id int) error {
     i, err := s.Find(id)
     if err != nil {

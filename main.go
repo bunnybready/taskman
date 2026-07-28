@@ -3,6 +3,7 @@ import(
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -13,7 +14,7 @@ func main(){
 args:= os.Args
 
 if len(args) == 1{
-	fmt.Println("Usage: taskman <add|list|done|delete>")
+	fmt.Println("Usage: taskman <add|list|done|delete|due>")
 	return
 }
 
@@ -41,6 +42,8 @@ case "done":
 	handleDone(store, rest)
 case "delete":
 	handleDelete(store, rest)
+case "due":
+	handleDue(store, rest)
 case "list":
 	handleList(store, rest)
 default:
@@ -96,7 +99,23 @@ func handleList(store *Store, args []string){
 		return
 	}
 
-	for _, t := range store.Tasks {
+	// Sort a copy so soonest-due tasks come first; tasks without a due date
+	// sort last, and ties keep their original (insertion) order.
+	tasks := make([]Task, len(store.Tasks))
+	copy(tasks, store.Tasks)
+	sort.SliceStable(tasks, func(i, j int) bool {
+		di, iok := tasks[i].Due()
+		dj, jok := tasks[j].Due()
+		if iok != jok {
+			return iok // task with a due date comes before one without
+		}
+		if !iok {
+			return false // neither has a due date: keep original order
+		}
+		return di.Before(dj)
+	})
+
+	for _, t := range tasks {
 		status := "[ ]"
 		if t.Done {
 			status = "[x]"
@@ -109,6 +128,39 @@ func handleList(store *Store, args []string){
 			}
 		}
 		fmt.Println(line)
+	}
+}
+
+// handleDue changes (or clears) the due date of an existing task:
+//   taskman due <id> <YYYY-MM-DD>   set/replace the due date
+//   taskman due <id> clear          remove the due date
+func handleDue(store *Store, args []string) {
+	if len(args) < 2 {
+		fmt.Println("Usage: taskman due <id> <YYYY-MM-DD|clear>")
+		return
+	}
+	id, err := strconv.Atoi(args[0])
+	if err != nil {
+		fmt.Println("Invalid ID")
+		return
+	}
+
+	due := args[1]
+	if due == "clear" {
+		due = ""
+	} else if _, perr := time.Parse(dateLayout, due); perr != nil {
+		fmt.Printf("invalid due date %q, expected YYYY-MM-DD\n", due)
+		return
+	}
+
+	if err := store.SetDue(id, due); err != nil {
+		fmt.Println(err)
+		return
+	}
+	if due == "" {
+		fmt.Println("Cleared due date for task", id)
+	} else {
+		fmt.Println("Set due date for task", id, "to", due)
 	}
 }
 
