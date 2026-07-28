@@ -3,8 +3,6 @@ import(
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
 )
 
 func main(){
@@ -26,14 +24,8 @@ if err != nil {
 }
 
 path := filepath.Join(home, ".taskman", "tasks.json")
-store := NewStore(path)
-dir := filepath.Join(home, ".taskman")
-err = os.MkdirAll(dir, 0755)
-if err != nil {
-    fmt.Println(err)
-    return
-}
 
+store := NewStore(path)
 err = store.Load()
 if err != nil {
     fmt.Println(err)
@@ -58,14 +50,33 @@ func handleAdd(store *Store, args []string) {
 		fmt.Println("Add requires task text")
 		return
 	}
-	text := strings.Join(args, " ")
-	err := store.Add(text, nil)
+	var due *time.Time
+	textArgs := args
+
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--due"{
+			if i+1 >= len(args) {
+				fmt.Println("due requires a date (YYY-MM-DD)")
+				return
+			}
+			parseDate, err := time.Parse("2006-01-02", args[i+1])
+			if err != nil {
+				fmt.Println("Invalid date format. Use YYYY-MM-DD.")
+				return
+			}
+			due = &parseDate
+			textArgs = args[:i]
+			break
+		}
+	}
+	text = strings.Join(textArgs, " ")
+	err := store.Add(text, due)
 	if err != nil {
 		fmt.Println(err)
 		return
 	}
-	fmt.Println("added task:", text)
-}
+	println("added task:", text)
+	}
 
 func handleList(store *Store, args []string){
 	if len(store.Tasks) == 0 {
