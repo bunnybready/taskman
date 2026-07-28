@@ -4,7 +4,7 @@ import (
     "encoding/json"
 	"errors"
     "os"
-	"time"
+    "path/filepath"
 )
 
 type Store struct {
@@ -33,14 +33,29 @@ func (s *Store) Save() error {
     if err != nil {
         return err
     }
+    if err := os.MkdirAll(filepath.Dir(s.Path), 0755); err != nil {
+        return err
+    }
     return os.WriteFile(s.Path, data, 0644)
 }
 
 
-func (s *Store) Add(text string, due *time.Time) error{
-	nextID := len(s.Tasks) + 1
-	s.Tasks = append(s.Tasks, Task{ID: nextID, Text: text, Done: false, DueDate: due})
+func (s *Store) Add(text string, dueDate string) error {
+	nextID := s.nextID()
+	s.Tasks = append(s.Tasks, Task{ID: nextID, Text: text, Done: false, DueDate: dueDate})
 	return s.Save()
+}
+
+// nextID returns one more than the highest existing task ID so IDs stay
+// unique even after tasks are deleted.
+func (s *Store) nextID() int {
+	max := 0
+	for _, t := range s.Tasks {
+		if t.ID > max {
+			max = t.ID
+		}
+	}
+	return max + 1
 }
 
 func (s *Store) Find(id int) (int, error) {
