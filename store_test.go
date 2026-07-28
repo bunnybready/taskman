@@ -18,7 +18,7 @@ func newTestStore(t *testing.T) *Store {
 
 func TestAddWithDueDate(t *testing.T) {
 	s := newTestStore(t)
-	if err := s.Add("buy milk", "2026-08-01", "", nil); err != nil {
+	if err := s.Add("buy milk", "2026-08-01", "", nil, ""); err != nil {
 		t.Fatalf("Add: %v", err)
 	}
 	if len(s.Tasks) != 1 {
@@ -31,7 +31,7 @@ func TestAddWithDueDate(t *testing.T) {
 
 func TestAddWithPriorityAndTags(t *testing.T) {
 	s := newTestStore(t)
-	if err := s.Add("ship", "", PriorityHigh, []string{"work", "urgent"}); err != nil {
+	if err := s.Add("ship", "", PriorityHigh, []string{"work", "urgent"}, ""); err != nil {
 		t.Fatalf("Add: %v", err)
 	}
 	got := s.Tasks[0]
@@ -90,7 +90,7 @@ func TestEditReopenAndClearDone(t *testing.T) {
 		t.Errorf("Text = %q, want new text", s.Tasks[0].Text)
 	}
 
-	if err := s.Complete(1); err != nil {
+	if _, err := s.Complete(1); err != nil {
 		t.Fatal(err)
 	}
 	if !s.Tasks[0].Done {
@@ -104,7 +104,7 @@ func TestEditReopenAndClearDone(t *testing.T) {
 	}
 
 	mustAdd(t, s, "second")
-	if err := s.Complete(1); err != nil {
+	if _, err := s.Complete(1); err != nil {
 		t.Fatal(err)
 	}
 	removed, err := s.ClearDone()
@@ -121,7 +121,7 @@ func TestEditReopenAndClearDone(t *testing.T) {
 
 func TestUpdateTags(t *testing.T) {
 	s := newTestStore(t)
-	if err := s.Add("t", "", "", []string{"work"}); err != nil {
+	if err := s.Add("t", "", "", []string{"work"}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.UpdateTags(1, []string{"home", "work"}, []string{"work"}); err != nil {
@@ -177,9 +177,62 @@ func TestOverdue(t *testing.T) {
 	}
 }
 
+func TestCompleteRecurringReschedules(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.Add("standup", "2026-07-28", "", nil, RepeatWeekly); err != nil {
+		t.Fatal(err)
+	}
+	rescheduled, err := s.Complete(1)
+	if err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	if !rescheduled {
+		t.Fatal("expected recurring task to reschedule, not complete")
+	}
+	if s.Tasks[0].Done {
+		t.Error("recurring task should stay pending")
+	}
+	if got := s.Tasks[0].DueDate; got != "2026-08-04" {
+		t.Errorf("DueDate = %q, want 2026-08-04 (one week later)", got)
+	}
+}
+
+func TestCompleteRecurringWithoutDueJustCompletes(t *testing.T) {
+	s := newTestStore(t)
+	// Repeat set but no due date: nothing to advance, so it completes.
+	if err := s.Add("x", "", "", nil, RepeatWeekly); err != nil {
+		t.Fatal(err)
+	}
+	rescheduled, err := s.Complete(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rescheduled || !s.Tasks[0].Done {
+		t.Error("task without a due date should just complete")
+	}
+}
+
+func TestNormalizeRepeat(t *testing.T) {
+	cases := map[string]string{
+		"daily": RepeatDaily, "d": RepeatDaily,
+		"weekly": RepeatWeekly, "w": RepeatWeekly,
+		"monthly": RepeatMonthly, "mo": RepeatMonthly,
+		"yearly": RepeatYearly, "y": RepeatYearly,
+	}
+	for in, want := range cases {
+		got, err := normalizeRepeat(in)
+		if err != nil || got != want {
+			t.Errorf("normalizeRepeat(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	if _, err := normalizeRepeat("fortnightly"); err == nil {
+		t.Error("expected error for invalid repeat")
+	}
+}
+
 func mustAdd(t *testing.T, s *Store, text string) {
 	t.Helper()
-	if err := s.Add(text, "", "", nil); err != nil {
+	if err := s.Add(text, "", "", nil, ""); err != nil {
 		t.Fatalf("Add(%q): %v", text, err)
 	}
 }

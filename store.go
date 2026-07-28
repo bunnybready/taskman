@@ -40,7 +40,7 @@ func (s *Store) Save() error {
 	return os.WriteFile(s.Path, data, 0644)
 }
 
-func (s *Store) Add(text, dueDate, priority string, tags []string) error {
+func (s *Store) Add(text, dueDate, priority string, tags []string, repeat string) error {
 	nextID := s.nextID()
 	s.Tasks = append(s.Tasks, Task{
 		ID:       nextID,
@@ -49,6 +49,7 @@ func (s *Store) Add(text, dueDate, priority string, tags []string) error {
 		DueDate:  dueDate,
 		Priority: priority,
 		Tags:     tags,
+		Repeat:   repeat,
 	})
 	return s.Save()
 }
@@ -128,13 +129,33 @@ func (s *Store) UpdateTags(id int, add, remove []string) error {
 	return s.Save()
 }
 
-func (s *Store) Complete(id int) error {
+// SetRepeat updates a task's repeat interval. An empty value clears it.
+func (s *Store) SetRepeat(id int, repeat string) error {
 	i, err := s.Find(id)
 	if err != nil {
 		return err
 	}
-	s.Tasks[i].Done = true
+	s.Tasks[i].Repeat = repeat
 	return s.Save()
+}
+
+// Complete marks a task as done. For a recurring task with a due date it
+// instead rolls the due date forward to the next occurrence and leaves the
+// task pending; the returned bool reports whether that rescheduling happened.
+func (s *Store) Complete(id int) (rescheduled bool, err error) {
+	i, err := s.Find(id)
+	if err != nil {
+		return false, err
+	}
+	t := &s.Tasks[i]
+	if t.Repeat != "" {
+		if _, ok := t.Due(); ok {
+			t.DueDate = t.nextDue()
+			return true, s.Save()
+		}
+	}
+	t.Done = true
+	return false, s.Save()
 }
 
 // Reopen marks a completed task as not done.
