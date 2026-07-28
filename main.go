@@ -3,6 +3,9 @@ import(
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
 )
 
 func main(){
@@ -46,17 +49,45 @@ default:
 }
 
 func handleAdd(store *Store, args []string) {
-	if len(args) == 0 {
-		fmt.Println("Add requires task text")
-		return
-	}
-	text := strings.Join(args, " ")
-	err := store.Add(text)
+	textParts, due, err := parseAddArgs(args)
 	if err != nil {
 		fmt.Println(err)
 		return
 	}
-	fmt.Println("added task:", text)
+	if len(textParts) == 0 {
+		fmt.Println("Add requires task text")
+		return
+	}
+	text := strings.Join(textParts, " ")
+	if err := store.Add(text, due); err != nil {
+		fmt.Println(err)
+		return
+	}
+	if due != "" {
+		fmt.Println("added task:", text, "(due", due+")")
+	} else {
+		fmt.Println("added task:", text)
+	}
+}
+
+// parseAddArgs splits add arguments into the task text and an optional due
+// date given via --due YYYY-MM-DD. The date is validated before returning.
+func parseAddArgs(args []string) (text []string, due string, err error) {
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--due" {
+			if i+1 >= len(args) {
+				return nil, "", fmt.Errorf("--due requires a date in YYYY-MM-DD format")
+			}
+			due = args[i+1]
+			if _, perr := time.Parse(dateLayout, due); perr != nil {
+				return nil, "", fmt.Errorf("invalid due date %q, expected YYYY-MM-DD", due)
+			}
+			i++ // skip the date value
+			continue
+		}
+		text = append(text, args[i])
+	}
+	return text, due, nil
 }
 
 func handleList(store *Store, args []string){
@@ -70,7 +101,14 @@ func handleList(store *Store, args []string){
 		if t.Done {
 			status = "[x]"
 		}
-		fmt.Println(status, t.ID, t.Text)
+		line := fmt.Sprintf("%s %d %s", status, t.ID, t.Text)
+		if t.DueDate != "" {
+			line += " (due " + t.DueDate + ")"
+			if t.Overdue() {
+				line += " OVERDUE"
+			}
+		}
+		fmt.Println(line)
 	}
 }
 
