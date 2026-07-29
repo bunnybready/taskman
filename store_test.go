@@ -18,7 +18,7 @@ func newTestStore(t *testing.T) *Store {
 
 func TestAddWithDueDate(t *testing.T) {
 	s := newTestStore(t)
-	if err := s.Add("buy milk", "2026-08-01"); err != nil {
+	if err := s.Add("buy milk", "2026-08-01", "", nil, ""); err != nil {
 		t.Fatalf("Add: %v", err)
 	}
 	if len(s.Tasks) != 1 {
@@ -29,27 +29,128 @@ func TestAddWithDueDate(t *testing.T) {
 	}
 }
 
+func TestAddWithPriorityAndTags(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.Add("ship", "", PriorityHigh, []string{"work", "urgent"}, ""); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	got := s.Tasks[0]
+	if got.Priority != PriorityHigh {
+		t.Errorf("Priority = %q, want high", got.Priority)
+	}
+	if !got.hasTag("work") || !got.hasTag("URGENT") { // hasTag is case-insensitive
+		t.Errorf("tags = %v, want work+urgent", got.Tags)
+	}
+}
+
 func TestNextIDIsUniqueAfterDelete(t *testing.T) {
 	s := newTestStore(t)
-	if err := s.Add("a", ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Add("b", ""); err != nil {
-		t.Fatal(err)
-	}
+	mustAdd(t, s, "a")
+	mustAdd(t, s, "b")
 	if err := s.Delete(1); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Add("c", ""); err != nil {
-		t.Fatal(err)
-	}
-	// IDs remaining should be 2 (b) and 3 (c) — no duplicate of 2.
+	mustAdd(t, s, "c")
 	seen := map[int]bool{}
 	for _, task := range s.Tasks {
 		if seen[task.ID] {
 			t.Fatalf("duplicate ID %d", task.ID)
 		}
 		seen[task.ID] = true
+	}
+}
+
+func TestSetDue(t *testing.T) {
+	s := newTestStore(t)
+	mustAdd(t, s, "task")
+	if err := s.SetDue(1, "2026-09-15"); err != nil {
+		t.Fatalf("SetDue: %v", err)
+	}
+	if got := s.Tasks[0].DueDate; got != "2026-09-15" {
+		t.Errorf("DueDate = %q, want 2026-09-15", got)
+	}
+	if err := s.SetDue(1, ""); err != nil {
+		t.Fatalf("SetDue clear: %v", err)
+	}
+	if got := s.Tasks[0].DueDate; got != "" {
+		t.Errorf("DueDate = %q, want empty after clear", got)
+	}
+	if err := s.SetDue(99, "2026-09-15"); err == nil {
+		t.Error("SetDue on unknown ID: expected error, got nil")
+	}
+}
+
+func TestEditReopenAndClearDone(t *testing.T) {
+	s := newTestStore(t)
+	mustAdd(t, s, "old text")
+	if err := s.Edit(1, "new text"); err != nil {
+		t.Fatalf("Edit: %v", err)
+	}
+	if s.Tasks[0].Text != "new text" {
+		t.Errorf("Text = %q, want new text", s.Tasks[0].Text)
+	}
+
+	if _, err := s.Complete(1); err != nil {
+		t.Fatal(err)
+	}
+	if !s.Tasks[0].Done {
+		t.Fatal("task should be done")
+	}
+	if err := s.Reopen(1); err != nil {
+		t.Fatalf("Reopen: %v", err)
+	}
+	if s.Tasks[0].Done {
+		t.Error("task should be reopened")
+	}
+
+	mustAdd(t, s, "second")
+	if _, err := s.Complete(1); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := s.ClearDone()
+	if err != nil {
+		t.Fatalf("ClearDone: %v", err)
+	}
+	if removed != 1 {
+		t.Errorf("removed = %d, want 1", removed)
+	}
+	if len(s.Tasks) != 1 || s.Tasks[0].Text != "second" {
+		t.Errorf("remaining tasks = %v, want just 'second'", s.Tasks)
+	}
+}
+
+func TestUpdateTags(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.Add("t", "", "", []string{"work"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateTags(1, []string{"home", "work"}, []string{"work"}); err != nil {
+		t.Fatalf("UpdateTags: %v", err)
+	}
+	got := s.Tasks[0]
+	// "work" was removed then re-added; "home" added; no duplicates.
+	if !got.hasTag("home") || !got.hasTag("work") {
+		t.Errorf("tags = %v, want home+work", got.Tags)
+	}
+	if len(got.Tags) != 2 {
+		t.Errorf("tags = %v, want exactly 2", got.Tags)
+	}
+}
+
+func TestSetPriority(t *testing.T) {
+	s := newTestStore(t)
+	mustAdd(t, s, "task")
+	if err := s.SetPriority(1, PriorityLow); err != nil {
+		t.Fatalf("SetPriority: %v", err)
+	}
+	if s.Tasks[0].Priority != PriorityLow {
+		t.Errorf("Priority = %q, want low", s.Tasks[0].Priority)
+	}
+	if err := s.SetPriority(1, ""); err != nil {
+		t.Fatal(err)
+	}
+	if s.Tasks[0].Priority != "" {
+		t.Errorf("Priority = %q, want empty after clear", s.Tasks[0].Priority)
 	}
 }
 
@@ -73,5 +174,65 @@ func TestOverdue(t *testing.T) {
 		if got := c.task.Overdue(); got != c.want {
 			t.Errorf("%s: Overdue() = %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+func TestCompleteRecurringReschedules(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.Add("standup", "2026-07-28", "", nil, RepeatWeekly); err != nil {
+		t.Fatal(err)
+	}
+	rescheduled, err := s.Complete(1)
+	if err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	if !rescheduled {
+		t.Fatal("expected recurring task to reschedule, not complete")
+	}
+	if s.Tasks[0].Done {
+		t.Error("recurring task should stay pending")
+	}
+	if got := s.Tasks[0].DueDate; got != "2026-08-04" {
+		t.Errorf("DueDate = %q, want 2026-08-04 (one week later)", got)
+	}
+}
+
+func TestCompleteRecurringWithoutDueJustCompletes(t *testing.T) {
+	s := newTestStore(t)
+	// Repeat set but no due date: nothing to advance, so it completes.
+	if err := s.Add("x", "", "", nil, RepeatWeekly); err != nil {
+		t.Fatal(err)
+	}
+	rescheduled, err := s.Complete(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rescheduled || !s.Tasks[0].Done {
+		t.Error("task without a due date should just complete")
+	}
+}
+
+func TestNormalizeRepeat(t *testing.T) {
+	cases := map[string]string{
+		"daily": RepeatDaily, "d": RepeatDaily,
+		"weekly": RepeatWeekly, "w": RepeatWeekly,
+		"monthly": RepeatMonthly, "mo": RepeatMonthly,
+		"yearly": RepeatYearly, "y": RepeatYearly,
+	}
+	for in, want := range cases {
+		got, err := normalizeRepeat(in)
+		if err != nil || got != want {
+			t.Errorf("normalizeRepeat(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	if _, err := normalizeRepeat("fortnightly"); err == nil {
+		t.Error("expected error for invalid repeat")
+	}
+}
+
+func mustAdd(t *testing.T, s *Store, text string) {
+	t.Helper()
+	if err := s.Add(text, "", "", nil, ""); err != nil {
+		t.Fatalf("Add(%q): %v", text, err)
 	}
 }
