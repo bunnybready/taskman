@@ -7,13 +7,12 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 )
 
 const usage = `taskman - a simple task manager
 
 Usage:
-  taskman add <text> [+tag ...] [--due <date>] [--priority <high|med|low>]
+  taskman add <text> [+tag ...] [--due <date>] [--priority <high|med|low>] [--repeat <interval>]
   taskman list [+tag] [--priority <p>] [--overdue] [--today] [--week] [--pending] [--done]
   taskman done <id>
   taskman reopen <id>
@@ -21,11 +20,14 @@ Usage:
   taskman edit <id> <new text>
   taskman due <id> <date|clear>
   taskman priority <id> <high|med|low|clear>
+  taskman repeat <id> <daily|weekly|monthly|yearly|clear>
   taskman tag <id> [+add ...] [-remove ...]
   taskman search <word>
   taskman clear-done
+  taskman stats
 
-Dates accept YYYY-MM-DD, today, tomorrow, +3d, +2w, or a weekday (e.g. friday).`
+Dates accept YYYY-MM-DD, today, tomorrow, +3d, +2w, or a weekday (e.g. friday),
+with an optional time (e.g. "friday 2pm", "tomorrow 09:00").`
 
 func main() {
 	args := os.Args
@@ -67,12 +69,16 @@ func main() {
 		handleDue(store, rest)
 	case "priority":
 		handlePriority(store, rest)
+	case "repeat":
+		handleRepeat(store, rest)
 	case "tag":
 		handleTag(store, rest)
 	case "search":
 		handleSearch(store, rest)
 	case "clear-done":
 		handleClearDone(store, rest)
+	case "stats":
+		handleStats(store, rest)
 	case "help", "-h", "--help":
 		fmt.Println(usage)
 	default:
@@ -83,7 +89,7 @@ func main() {
 
 func handleAdd(store *Store, args []string) {
 	var textParts, tags []string
-	var due, priority string
+	var due, priority, repeat string
 
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -112,6 +118,18 @@ func handleAdd(store *Store, args []string) {
 			}
 			priority = p
 			i++
+		case a == "--repeat" || a == "-r":
+			if i+1 >= len(args) {
+				fmt.Println("--repeat requires an interval")
+				return
+			}
+			r, err := normalizeRepeat(args[i+1])
+			if err != nil {
+				fmt.Println(err)
+				return
+			}
+			repeat = r
+			i++
 		case strings.HasPrefix(a, "+") && len(a) > 1:
 			tags = append(tags, a[1:])
 		default:
@@ -123,21 +141,28 @@ func handleAdd(store *Store, args []string) {
 		fmt.Println("Add requires task text")
 		return
 	}
+	if repeat != "" && due == "" {
+		fmt.Println("a repeating task needs a due date (--due)")
+		return
+	}
 	text := strings.Join(textParts, " ")
-	if err := store.Add(text, due, priority, tags); err != nil {
+	if err := store.Add(text, due, priority, tags, repeat); err != nil {
 		fmt.Println(err)
 		return
 	}
-	fmt.Println("added task:", describeAdd(text, due, priority, tags))
+	fmt.Println("added task:", describeAdd(text, due, priority, repeat, tags))
 }
 
-func describeAdd(text, due, priority string, tags []string) string {
+func describeAdd(text, due, priority, repeat string, tags []string) string {
 	out := text
 	if due != "" {
 		out += " (due " + due + ")"
 	}
 	if priority != "" {
 		out += " !" + priority
+	}
+	if repeat != "" {
+		out += " ~" + repeat
 	}
 	for _, t := range tags {
 		out += " +" + t
@@ -174,7 +199,7 @@ func (f listFilter) matches(t Task) bool {
 	if f.overdue && !t.Overdue() {
 		return false
 	}
-	if f.today && !dueOn(t, startOfToday()) {
+	if f.today && !dueToday(t) {
 		return false
 	}
 	if f.week && !dueWithinWeek(t) {
@@ -183,9 +208,15 @@ func (f listFilter) matches(t Task) bool {
 	return true
 }
 
-func dueOn(t Task, day time.Time) bool {
+// dueToday reports whether the task falls on the current calendar day,
+// regardless of any time of day.
+func dueToday(t Task) bool {
 	d, ok := t.Due()
-	return ok && d.Equal(day)
+	if !ok {
+		return false
+	}
+	today := startOfToday()
+	return !d.Before(today) && d.Before(today.AddDate(0, 0, 1))
 }
 
 func dueWithinWeek(t Task) bool {
@@ -254,19 +285,46 @@ func formatTask(t Task) string {
 		status = "[x]"
 	}
 	line := fmt.Sprintf("%s %d %s", status, t.ID, t.Text)
+
 	if t.Priority != "" {
-		line += " !" + t.Priority
+		line += " " + paint("!"+t.Priority, priorityColor(t.Priority))
 	}
 	if t.DueDate != "" {
-		line += " (due " + t.DueDate + ")"
-		if t.Overdue() {
-			line += " OVERDUE"
+		due := "(due " + t.DueDate + ")"
+		switch {
+		case t.Overdue():
+			line += " " + paint(due+" OVERDUE", cRed)
+		case dueToday(t):
+			line += " " + paint(due, cYellow)
+		default:
+			line += " " + due
 		}
 	}
+	if t.Repeat != "" {
+		line += " " + paint("~"+t.Repeat, cGray)
+	}
 	for _, tag := range t.Tags {
-		line += " +" + tag
+		line += " " + paint("+"+tag, cCyan)
+	}
+
+	if t.Done {
+		// Dim the whole line for completed tasks.
+		return paint(line, cDim)
 	}
 	return line
+}
+
+func priorityColor(p string) string {
+	switch p {
+	case PriorityHigh:
+		return cRed + cBold
+	case PriorityMed:
+		return cYellow
+	case PriorityLow:
+		return cBlue
+	default:
+		return ""
+	}
 }
 
 func parseListArgs(args []string) (listFilter, error) {
@@ -308,8 +366,14 @@ func handleDone(store *Store, args []string) {
 	if !ok {
 		return
 	}
-	if err := store.Complete(id); err != nil {
+	rescheduled, err := store.Complete(id)
+	if err != nil {
 		fmt.Println(err)
+		return
+	}
+	if rescheduled {
+		i, _ := store.Find(id)
+		fmt.Println("Completed and rescheduled task", id, "to", store.Tasks[i].DueDate)
 		return
 	}
 	fmt.Println("Marked task", id, "as done")
@@ -421,6 +485,86 @@ func handlePriority(store *Store, args []string) {
 	} else {
 		fmt.Println("Set priority for task", id, "to", priority)
 	}
+}
+
+func handleRepeat(store *Store, args []string) {
+	if len(args) < 2 {
+		fmt.Println("Usage: taskman repeat <id> <daily|weekly|monthly|yearly|clear>")
+		return
+	}
+	id, err := strconv.Atoi(args[0])
+	if err != nil {
+		fmt.Println("Invalid ID")
+		return
+	}
+
+	repeat := ""
+	if args[1] != "clear" {
+		r, rerr := normalizeRepeat(args[1])
+		if rerr != nil {
+			fmt.Println(rerr)
+			return
+		}
+		repeat = r
+	}
+
+	// A repeating task needs a due date to advance to.
+	if repeat != "" {
+		if i, ferr := store.Find(id); ferr == nil {
+			if _, ok := store.Tasks[i].Due(); !ok {
+				fmt.Println("set a due date first (taskman due", args[0], "<date>)")
+				return
+			}
+		}
+	}
+
+	if err := store.SetRepeat(id, repeat); err != nil {
+		fmt.Println(err)
+		return
+	}
+	if repeat == "" {
+		fmt.Println("Cleared repeat for task", id)
+	} else {
+		fmt.Println("Set task", id, "to repeat", repeat)
+	}
+}
+
+func handleStats(store *Store, args []string) {
+	total := len(store.Tasks)
+	if total == 0 {
+		fmt.Println("No tasks yet")
+		return
+	}
+
+	var done, pending, overdue, today, week int
+	byPriority := map[string]int{PriorityHigh: 0, PriorityMed: 0, PriorityLow: 0, "none": 0}
+	for _, t := range store.Tasks {
+		if t.Done {
+			done++
+		} else {
+			pending++
+		}
+		if t.Overdue() {
+			overdue++
+		}
+		if dueToday(t) {
+			today++
+		}
+		if dueWithinWeek(t) {
+			week++
+		}
+		p := t.Priority
+		if p == "" {
+			p = "none"
+		}
+		byPriority[p]++
+	}
+
+	fmt.Println("Tasks:", total)
+	fmt.Printf("  pending: %d   done: %d\n", pending, done)
+	fmt.Printf("  overdue: %d   due today: %d   due this week: %d\n", overdue, today, week)
+	fmt.Printf("  priority: high %d, med %d, low %d, none %d\n",
+		byPriority[PriorityHigh], byPriority[PriorityMed], byPriority[PriorityLow], byPriority["none"])
 }
 
 func handleTag(store *Store, args []string) {

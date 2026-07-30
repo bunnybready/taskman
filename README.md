@@ -13,17 +13,19 @@ go build -o taskman .
 
 | Command | Description |
 |---|---|
-| `add <text> [+tag ...] [--due <date>] [--priority <p>]` | Add a task |
+| `add <text> [+tag ...] [--due <date>] [--priority <p>] [--repeat <interval>]` | Add a task |
 | `list [+tag] [--priority <p>] [--overdue] [--today] [--week] [--pending] [--done]` | List tasks (filtered) |
-| `done <id>` | Mark a task complete |
+| `done <id>` | Mark complete (recurring tasks roll to the next occurrence) |
 | `reopen <id>` | Un-complete a task |
 | `delete <id>` | Remove a task |
 | `edit <id> <new text>` | Change a task's text |
 | `due <id> <date\|clear>` | Set or clear a due date |
 | `priority <id> <high\|med\|low\|clear>` | Set or clear priority |
+| `repeat <id> <daily\|weekly\|monthly\|yearly\|clear>` | Set or clear a repeat interval |
 | `tag <id> [+add ...] [-remove ...]` | Add/remove tags |
 | `search <word>` | Find tasks by text |
 | `clear-done` | Remove all completed tasks |
+| `stats` | Show a summary (counts by status, due window, and priority) |
 
 ## Dates
 
@@ -33,6 +35,25 @@ Due dates accept several formats:
 - Keywords: `today`, `tomorrow`, `yesterday`
 - Offsets: `+3d` (days), `+2w` (weeks), `+5` (days)
 - Weekdays: `friday`, `mon`, … (the next such day, on or after today)
+
+An optional time of day may follow the date (24-hour or am/pm):
+
+- `"friday 2pm"`, `"tomorrow 09:00"`, `"2026-08-01 17:30"`
+
+Date-only tasks become overdue once the day passes; timed tasks once the
+moment passes.
+
+## Recurring tasks
+
+`--repeat daily|weekly|monthly|yearly` (with a due date) makes a task recur.
+Completing it rolls its due date forward to the next occurrence instead of
+marking it done, so it stays on your list.
+
+## Color
+
+Output is colorized when writing to a terminal (overdue in red, due-today in
+yellow, priority and tags highlighted). Set `NO_COLOR` to disable, or
+`TASKMAN_FORCE_COLOR=1` to force it on when piping.
 
 ## Priorities
 

@@ -49,9 +49,36 @@ func TestParseDueDateWeekday(t *testing.T) {
 	}
 }
 
+func TestParseDueDateWithTime(t *testing.T) {
+	today := startOfToday().Format(dateLayout)
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"2026-08-01 14:30", "2026-08-01 14:30"},
+		{"2026-08-01 2:30pm", "2026-08-01 14:30"},
+		{"2026-08-01 9am", "2026-08-01 09:00"},
+		{"today 23:59", today + " 23:59"},
+		{"2026-08-01 12am", "2026-08-01 00:00"},
+		{"2026-08-01 12pm", "2026-08-01 12:00"},
+	}
+	for _, c := range cases {
+		got, err := parseDueDate(c.in)
+		if err != nil {
+			t.Errorf("parseDueDate(%q) error: %v", c.in, err)
+			continue
+		}
+		if got != c.want {
+			t.Errorf("parseDueDate(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
 func TestParseDueDateInvalid(t *testing.T) {
-	if _, err := parseDueDate("not-a-date"); err == nil {
-		t.Error("expected error for invalid date, got nil")
+	for _, in := range []string{"not-a-date", "2026-08-01 25:00", "2026-08-01 9xm"} {
+		if _, err := parseDueDate(in); err == nil {
+			t.Errorf("expected error for %q, got nil", in)
+		}
 	}
 }
 
