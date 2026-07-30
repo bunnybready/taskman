@@ -1,6 +1,7 @@
 # Compiled binary (produced by `go build`)
 /FirstGoProject
 taskman
+*.exe
 
 # Local task data
 tasks.json

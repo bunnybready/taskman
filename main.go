@@ -25,6 +25,7 @@ Usage:
   taskman search <word>
   taskman clear-done
   taskman stats
+  taskman ui
 
 Dates accept YYYY-MM-DD, today, tomorrow, +3d, +2w, or a weekday (e.g. friday),
 with an optional time (e.g. "friday 2pm", "tomorrow 09:00").`
@@ -79,6 +80,8 @@ func main() {
 		handleClearDone(store, rest)
 	case "stats":
 		handleStats(store, rest)
+	case "ui":
+		runTUI(store)
 	case "help", "-h", "--help":
 		fmt.Println(usage)
 	default:
