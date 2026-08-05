@@ -183,6 +183,7 @@ func (s *Store) ClearDone() (int, error) {
 	if removed == 0 {
 		return 0, nil
 	}
+	s.renumber()
 	return removed, s.Save()
 }
 
@@ -192,5 +193,14 @@ func (s *Store) Delete(id int) error {
 		return err
 	}
 	s.Tasks = append(s.Tasks[:i], s.Tasks[i+1:]...)
+	s.renumber()
 	return s.Save()
+}
+
+// renumber reassigns sequential IDs (1..N, in current slice order) after
+// tasks are removed, so IDs stay contiguous instead of leaving gaps.
+func (s *Store) renumber() {
+	for i := range s.Tasks {
+		s.Tasks[i].ID = i + 1
+	}
 }

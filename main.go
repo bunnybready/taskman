@@ -256,8 +256,16 @@ func handleList(store *Store, args []string) {
 		return
 	}
 
-	// Sort: pending before done, then by priority (high first), then by
-	// soonest due date (undated last), then by ID.
+	sortTasks(tasks)
+
+	for _, t := range tasks {
+		fmt.Println(formatTask(t))
+	}
+}
+
+// sortTasks orders tasks in place: pending before done, then by priority
+// (high first), then by soonest due date (undated last), then by ID.
+func sortTasks(tasks []Task) {
 	sort.SliceStable(tasks, func(i, j int) bool {
 		a, b := tasks[i], tasks[j]
 		if a.Done != b.Done {
@@ -276,10 +284,15 @@ func handleList(store *Store, args []string) {
 		}
 		return a.ID < b.ID
 	})
+}
 
-	for _, t := range tasks {
-		fmt.Println(formatTask(t))
-	}
+// sortedTasks returns a sorted copy of the store's tasks, leaving the
+// store's own order untouched.
+func sortedTasks(store *Store) []Task {
+	tasks := make([]Task, len(store.Tasks))
+	copy(tasks, store.Tasks)
+	sortTasks(tasks)
+	return tasks
 }
 
 func formatTask(t Task) string {
