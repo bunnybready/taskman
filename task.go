@@ -119,9 +119,9 @@ func (t Task) nextDue() string {
 	case RepeatWeekly:
 		nd = d.AddDate(0, 0, 7)
 	case RepeatMonthly:
-		nd = d.AddDate(0, 1, 0)
+		nd = addMonthsClamped(d, 1)
 	case RepeatYearly:
-		nd = d.AddDate(1, 0, 0)
+		nd = addMonthsClamped(d, 12)
 	default:
 		return t.DueDate
 	}
@@ -129,4 +129,17 @@ func (t Task) nextDue() string {
 		return nd.Format(dateTimeLayout)
 	}
 	return nd.Format(dateLayout)
+}
+
+// addMonthsClamped adds n months to t, clamping the day to the last day of
+// the target month. time.AddDate would instead overflow (Jan 31 + 1 month =
+// Mar 3), skipping a month entirely.
+func addMonthsClamped(t time.Time, n int) time.Time {
+	first := time.Date(t.Year(), t.Month()+time.Month(n), 1, t.Hour(), t.Minute(), 0, 0, t.Location())
+	lastDay := first.AddDate(0, 1, -1).Day()
+	day := t.Day()
+	if day > lastDay {
+		day = lastDay
+	}
+	return first.AddDate(0, 0, day-1)
 }

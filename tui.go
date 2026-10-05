@@ -14,6 +14,22 @@ import (
 
 // Styles ---------------------------------------------------------------
 
+// Colors adapt to the terminal background: lipgloss picks the Dark value on
+// dark terminals and the Light value on light ones. Grays are kept well away
+// from the background so secondary text stays readable.
+var (
+	colorSubtle  = lipgloss.AdaptiveColor{Light: "238", Dark: "252"}
+	colorDone    = lipgloss.AdaptiveColor{Light: "242", Dark: "248"}
+	colorRepeat  = lipgloss.AdaptiveColor{Light: "240", Dark: "250"}
+	colorYellow  = lipgloss.AdaptiveColor{Light: "130", Dark: "220"}
+	colorCyan    = lipgloss.AdaptiveColor{Light: "30", Dark: "51"}
+	colorBlue    = lipgloss.AdaptiveColor{Light: "25", Dark: "75"}
+	colorGreen   = lipgloss.AdaptiveColor{Light: "28", Dark: "48"}
+	colorRed     = lipgloss.AdaptiveColor{Light: "160", Dark: "203"}
+	colorAccent  = lipgloss.AdaptiveColor{Light: "162", Dark: "212"}
+	colorHelpKey = lipgloss.AdaptiveColor{Light: "236", Dark: "254"}
+)
+
 var (
 	titleStyle = lipgloss.NewStyle().
 			Bold(true).
@@ -21,26 +37,26 @@ var (
 			Background(lipgloss.Color("62")).
 			Padding(0, 1)
 
-	subtleStyle       = lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
-	selectedRowStyle  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("212"))
-	doneRowStyle      = lipgloss.NewStyle().Foreground(lipgloss.Color("240")).Strikethrough(true)
-	overdueStyle      = lipgloss.NewStyle().Foreground(lipgloss.Color("196")).Bold(true)
-	dueTodayStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("220"))
-	tagStyle          = lipgloss.NewStyle().Foreground(lipgloss.Color("51"))
-	repeatStyle       = lipgloss.NewStyle().Foreground(lipgloss.Color("244"))
-	priorityHighStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("196")).Bold(true)
-	priorityMedStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("220"))
-	priorityLowStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("39"))
-	errorStyle        = lipgloss.NewStyle().Foreground(lipgloss.Color("196")).Bold(true)
-	successStyle      = lipgloss.NewStyle().Foreground(lipgloss.Color("42"))
-	inputPromptStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("212")).Bold(true)
+	subtleStyle       = lipgloss.NewStyle().Foreground(colorSubtle)
+	selectedRowStyle  = lipgloss.NewStyle().Bold(true).Foreground(colorAccent)
+	doneRowStyle      = lipgloss.NewStyle().Foreground(colorDone).Strikethrough(true)
+	overdueStyle      = lipgloss.NewStyle().Foreground(colorRed).Bold(true)
+	dueTodayStyle     = lipgloss.NewStyle().Foreground(colorYellow)
+	tagStyle          = lipgloss.NewStyle().Foreground(colorCyan)
+	repeatStyle       = lipgloss.NewStyle().Foreground(colorRepeat)
+	priorityHighStyle = lipgloss.NewStyle().Foreground(colorRed).Bold(true)
+	priorityMedStyle  = lipgloss.NewStyle().Foreground(colorYellow)
+	priorityLowStyle  = lipgloss.NewStyle().Foreground(colorBlue)
+	errorStyle        = lipgloss.NewStyle().Foreground(colorRed).Bold(true)
+	successStyle      = lipgloss.NewStyle().Foreground(colorGreen)
+	inputPromptStyle  = lipgloss.NewStyle().Foreground(colorAccent).Bold(true)
 	inputBoxStyle     = lipgloss.NewStyle().
 				Border(lipgloss.RoundedBorder()).
 				BorderForeground(lipgloss.Color("62")).
 				Padding(0, 1)
 	confirmBoxStyle = lipgloss.NewStyle().
 			Border(lipgloss.RoundedBorder()).
-			BorderForeground(lipgloss.Color("196")).
+			BorderForeground(colorRed).
 			Padding(0, 1)
 )
 
@@ -126,10 +142,6 @@ const (
 	modeConfirmDelete
 )
 
-// reservedLines accounts for the header, blank lines, status line, and
-// help bar that surround the scrollable task list.
-const reservedLines = 6
-
 type model struct {
 	store  *Store
 	tasks  []Task
@@ -157,15 +169,32 @@ func newModel(store *Store) model {
 	ti := textinput.New()
 	ti.Placeholder = "Task text..."
 	ti.CharLimit = 200
+	ti.PlaceholderStyle = subtleStyle
 
 	m := model{
 		store: store,
 		input: ti,
 		keys:  newKeyMap(),
-		help:  help.New(),
+		help:  newHelp(),
 	}
 	m.refresh()
 	return m
+}
+
+// newHelp returns a help bar restyled for contrast; the bubbles defaults are
+// dim grays that are hard to read on most backgrounds.
+func newHelp() help.Model {
+	h := help.New()
+	keyStyle := lipgloss.NewStyle().Foreground(colorHelpKey).Bold(true)
+	sepStyle := lipgloss.NewStyle().Foreground(colorDone)
+	h.Styles.ShortKey = keyStyle
+	h.Styles.FullKey = keyStyle
+	h.Styles.ShortDesc = subtleStyle
+	h.Styles.FullDesc = subtleStyle
+	h.Styles.ShortSeparator = sepStyle
+	h.Styles.FullSeparator = sepStyle
+	h.Styles.Ellipsis = sepStyle
+	return h
 }
 
 func (m model) Init() tea.Cmd {
@@ -181,6 +210,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyMsg:
+		// ctrl+c always quits, even mid-input where q would just be typed.
+		if msg.String() == "ctrl+c" {
+			return m, tea.Quit
+		}
 		switch m.mode {
 		case modeConfirmDelete:
 			switch msg.String() {
@@ -455,6 +488,7 @@ func (m *model) startEdit() {
 	m.editID = t.ID
 	m.input.SetValue(t.Text)
 	m.input.CursorEnd()
+	m.input.Placeholder = "Task text..."
 	m.input.Focus()
 }
 
@@ -517,8 +551,14 @@ func (m *model) submitInput() {
 		}
 	case modeDue:
 		if text == "" || strings.EqualFold(text, "clear") {
+			hadRepeat := false
+			if i, err := m.store.Find(m.editID); err == nil {
+				hadRepeat = m.store.Tasks[i].Repeat != ""
+			}
 			if err := m.store.SetDue(m.editID, ""); err != nil {
 				m.setError(err.Error())
+			} else if hadRepeat {
+				m.setStatus(fmt.Sprintf("Cleared due date and repeat for #%d", m.editID))
 			} else {
 				m.setStatus(fmt.Sprintf("Cleared due date for #%d", m.editID))
 			}
@@ -647,13 +687,9 @@ func renderRow(t Task, selected bool) string {
 	}
 }
 
-// visibleRange returns the slice bounds of tasks that fit on screen, keeping
-// the cursor roughly centered once the list is taller than the window.
-func (m model) visibleRange() (int, int) {
-	listHeight := m.height - reservedLines
-	if m.mode != modeList {
-		listHeight -= 3 // room for the input box
-	}
+// visibleRange returns the slice bounds of tasks that fit in listHeight
+// rows, keeping the cursor roughly centered once the list is taller than that.
+func (m model) visibleRange(listHeight int) (int, int) {
 	if listHeight <= 0 || len(m.tasks) <= listHeight {
 		return 0, len(m.tasks)
 	}
@@ -696,6 +732,8 @@ func (m model) View() string {
 		header += "  " + subtleStyle.Render(fmt.Sprintf("[filter: %s]", m.filterQuery))
 	}
 
+	footer := m.footerView()
+
 	var b strings.Builder
 	b.WriteString(header)
 	b.WriteString("\n\n")
@@ -714,9 +752,17 @@ func (m model) View() string {
 		}
 		b.WriteString(subtleStyle.Render(msg) + "\n")
 	} else {
-		start, end := m.visibleRange()
+		// Whatever the header and footer don't use goes to the list: minus
+		// the blank lines around it and one line for the scroll indicator.
+		listHeight := m.height - lipgloss.Height(header) - lipgloss.Height(footer) - 3
+		start, end := m.visibleRange(listHeight)
+		rowStyle := lipgloss.NewStyle()
+		if m.width > 0 {
+			// Truncate rather than wrap, so each task takes exactly one line.
+			rowStyle = rowStyle.MaxWidth(m.width)
+		}
 		for i := start; i < end; i++ {
-			b.WriteString(renderRow(m.tasks[i], i == m.cursor))
+			b.WriteString(rowStyle.Render(renderRow(m.tasks[i], i == m.cursor)))
 			b.WriteString("\n")
 		}
 		if start > 0 || end < len(m.tasks) {
@@ -724,7 +770,14 @@ func (m model) View() string {
 		}
 	}
 	b.WriteString("\n")
+	b.WriteString(footer)
+	return b.String()
+}
 
+// footerView renders everything below the task list: any input or confirm
+// box, the status line, and the help bar.
+func (m model) footerView() string {
+	var b strings.Builder
 	switch m.mode {
 	case modeAdd, modeEdit, modeDue, modeTags, modeFilter:
 		prompt := "Add task:"

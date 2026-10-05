@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -209,6 +210,79 @@ func TestCompleteRecurringWithoutDueJustCompletes(t *testing.T) {
 	}
 	if rescheduled || !s.Tasks[0].Done {
 		t.Error("task without a due date should just complete")
+	}
+}
+
+func TestNextDueClampsToMonthEnd(t *testing.T) {
+	cases := []struct {
+		due, repeat, want string
+	}{
+		{"2027-01-31", RepeatMonthly, "2027-02-28"},
+		{"2028-01-31", RepeatMonthly, "2028-02-29"}, // leap year
+		{"2027-03-31", RepeatMonthly, "2027-04-30"},
+		{"2027-12-31", RepeatMonthly, "2028-01-31"}, // year rollover
+		{"2027-01-31 09:30", RepeatMonthly, "2027-02-28 09:30"},
+		{"2028-02-29", RepeatYearly, "2029-02-28"},
+		{"2027-06-15", RepeatYearly, "2028-06-15"},
+	}
+	for _, c := range cases {
+		task := Task{DueDate: c.due, Repeat: c.repeat}
+		if got := task.nextDue(); got != c.want {
+			t.Errorf("nextDue(%s, %s) = %q, want %q", c.due, c.repeat, got, c.want)
+		}
+	}
+}
+
+func TestClearingDueClearsRepeat(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.Add("standup", "2026-07-28", "", nil, RepeatWeekly); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetDue(1, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Tasks[0].Repeat; got != "" {
+		t.Errorf("Repeat = %q, want empty after clearing due date", got)
+	}
+}
+
+func TestLoadEmptyFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tasks.json")
+	if err := os.WriteFile(path, []byte("  \n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	s := NewStore(path)
+	if err := s.Load(); err != nil {
+		t.Fatalf("Load of empty file: %v", err)
+	}
+	if len(s.Tasks) != 0 {
+		t.Errorf("expected no tasks, got %d", len(s.Tasks))
+	}
+}
+
+func TestSaveRoundTripLeavesNoTempFiles(t *testing.T) {
+	s := newTestStore(t)
+	mustAdd(t, s, "a")
+	mustAdd(t, s, "b")
+
+	entries, err := os.ReadDir(filepath.Dir(s.Path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "tasks.json" {
+		var names []string
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		t.Errorf("dir contents = %v, want just tasks.json", names)
+	}
+
+	reloaded := NewStore(s.Path)
+	if err := reloaded.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if len(reloaded.Tasks) != 2 {
+		t.Errorf("reloaded %d tasks, want 2", len(reloaded.Tasks))
 	}
 }
 

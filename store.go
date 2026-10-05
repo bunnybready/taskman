@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -26,6 +27,11 @@ func (s *Store) Load() error {
 	if err != nil {
 		return err
 	}
+	// Treat an empty file the same as a missing one.
+	if len(bytes.TrimSpace(data)) == 0 {
+		s.Tasks = []Task{}
+		return nil
+	}
 	return json.Unmarshal(data, &s.Tasks)
 }
 
@@ -34,10 +40,28 @@ func (s *Store) Save() error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(s.Path), 0755); err != nil {
+	dir := filepath.Dir(s.Path)
+	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
-	return os.WriteFile(s.Path, data, 0644)
+	// Write to a temp file and rename it into place so a crash mid-write
+	// can't leave a truncated tasks file behind.
+	tmp, err := os.CreateTemp(dir, ".tasks-*.json")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name()) // no-op after a successful rename
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp.Name(), 0644); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), s.Path)
 }
 
 func (s *Store) Add(text, dueDate, priority string, tags []string, repeat string) error {
@@ -75,13 +99,18 @@ func (s *Store) Find(id int) (int, error) {
 	return -1, errors.New("task not found")
 }
 
-// SetDue updates the due date of an existing task. An empty dueDate clears it.
+// SetDue updates the due date of an existing task. An empty dueDate clears
+// it, along with any repeat interval, since a repeat needs a due date to
+// advance from.
 func (s *Store) SetDue(id int, dueDate string) error {
 	i, err := s.Find(id)
 	if err != nil {
 		return err
 	}
 	s.Tasks[i].DueDate = dueDate
+	if dueDate == "" {
+		s.Tasks[i].Repeat = ""
+	}
 	return s.Save()
 }
 
