@@ -1,4 +1,4 @@
-# FirstGoProject — taskman
+# taskman
 
 A simple command-line task manager written in Go. Tasks are stored as JSON in
 `~/.taskman/tasks.json`.
