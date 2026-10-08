@@ -25,11 +25,33 @@ Usage:
   taskman search <word>
   taskman clear-done
   taskman stats
+  taskman ui
 
 Dates accept YYYY-MM-DD, today, tomorrow, +3d, +2w, or a weekday (e.g. friday),
 with an optional time (e.g. "friday 2pm", "tomorrow 09:00").`
 
+// exitCode is set non-zero by fail/failf and returned from the process once
+// the command finishes.
+var exitCode int
+
+// fail prints an error message to stderr and marks the run as failed.
+func fail(a ...any) {
+	fmt.Fprintln(os.Stderr, a...)
+	exitCode = 1
+}
+
+// failf is fail with a format string.
+func failf(format string, a ...any) {
+	fmt.Fprintf(os.Stderr, format+"\n", a...)
+	exitCode = 1
+}
+
 func main() {
+	run()
+	os.Exit(exitCode)
+}
+
+func run() {
 	args := os.Args
 	if len(args) == 1 {
 		fmt.Println(usage)
@@ -41,14 +63,14 @@ func main() {
 
 	home, err := os.UserHomeDir()
 	if err != nil {
-		fmt.Println(err)
+		fail(err)
 		return
 	}
 	path := filepath.Join(home, ".taskman", "tasks.json")
 
 	store := NewStore(path)
 	if err := store.Load(); err != nil {
-		fmt.Println(err)
+		fail(err)
 		return
 	}
 
@@ -79,10 +101,12 @@ func main() {
 		handleClearDone(store, rest)
 	case "stats":
 		handleStats(store, rest)
+	case "ui":
+		runTUI(store)
 	case "help", "-h", "--help":
 		fmt.Println(usage)
 	default:
-		fmt.Println("unknown command:", command)
+		fail("unknown command:", command)
 		fmt.Println(usage)
 	}
 }
@@ -96,36 +120,36 @@ func handleAdd(store *Store, args []string) {
 		switch {
 		case a == "--due" || a == "-d":
 			if i+1 >= len(args) {
-				fmt.Println("--due requires a date")
+				fail("--due requires a date")
 				return
 			}
 			d, err := parseDueDate(args[i+1])
 			if err != nil {
-				fmt.Println(err)
+				fail(err)
 				return
 			}
 			due = d
 			i++
 		case a == "--priority" || a == "-p":
 			if i+1 >= len(args) {
-				fmt.Println("--priority requires a level")
+				fail("--priority requires a level")
 				return
 			}
 			p, err := normalizePriority(args[i+1])
 			if err != nil {
-				fmt.Println(err)
+				fail(err)
 				return
 			}
 			priority = p
 			i++
 		case a == "--repeat" || a == "-r":
 			if i+1 >= len(args) {
-				fmt.Println("--repeat requires an interval")
+				fail("--repeat requires an interval")
 				return
 			}
 			r, err := normalizeRepeat(args[i+1])
 			if err != nil {
-				fmt.Println(err)
+				fail(err)
 				return
 			}
 			repeat = r
@@ -138,16 +162,16 @@ func handleAdd(store *Store, args []string) {
 	}
 
 	if len(textParts) == 0 {
-		fmt.Println("Add requires task text")
+		fail("Add requires task text")
 		return
 	}
 	if repeat != "" && due == "" {
-		fmt.Println("a repeating task needs a due date (--due)")
+		fail("a repeating task needs a due date (--due)")
 		return
 	}
 	text := strings.Join(textParts, " ")
 	if err := store.Add(text, due, priority, tags, repeat); err != nil {
-		fmt.Println(err)
+		fail(err)
 		return
 	}
 	fmt.Println("added task:", describeAdd(text, due, priority, repeat, tags))
@@ -232,7 +256,7 @@ func dueWithinWeek(t Task) bool {
 func handleList(store *Store, args []string) {
 	filter, err := parseListArgs(args)
 	if err != nil {
-		fmt.Println(err)
+		fail(err)
 		return
 	}
 
@@ -253,8 +277,16 @@ func handleList(store *Store, args []string) {
 		return
 	}
 
-	// Sort: pending before done, then by priority (high first), then by
-	// soonest due date (undated last), then by ID.
+	sortTasks(tasks)
+
+	for _, t := range tasks {
+		fmt.Println(formatTask(t))
+	}
+}
+
+// sortTasks orders tasks in place: pending before done, then by priority
+// (high first), then by soonest due date (undated last), then by ID.
+func sortTasks(tasks []Task) {
 	sort.SliceStable(tasks, func(i, j int) bool {
 		a, b := tasks[i], tasks[j]
 		if a.Done != b.Done {
@@ -273,13 +305,27 @@ func handleList(store *Store, args []string) {
 		}
 		return a.ID < b.ID
 	})
+}
 
-	for _, t := range tasks {
-		fmt.Println(formatTask(t))
-	}
+// sortedTasks returns a sorted copy of the store's tasks, leaving the
+// store's own order untouched.
+func sortedTasks(store *Store) []Task {
+	tasks := make([]Task, len(store.Tasks))
+	copy(tasks, store.Tasks)
+	sortTasks(tasks)
+	return tasks
 }
 
 func formatTask(t Task) string {
+	// Completed tasks are dimmed as a whole. Their fields are left uncolored,
+	// since each inner color's reset code would cancel the dim partway through.
+	color := func(s, code string) string {
+		if t.Done {
+			return s
+		}
+		return paint(s, code)
+	}
+
 	status := "[ ]"
 	if t.Done {
 		status = "[x]"
@@ -287,28 +333,27 @@ func formatTask(t Task) string {
 	line := fmt.Sprintf("%s %d %s", status, t.ID, t.Text)
 
 	if t.Priority != "" {
-		line += " " + paint("!"+t.Priority, priorityColor(t.Priority))
+		line += " " + color("!"+t.Priority, priorityColor(t.Priority))
 	}
 	if t.DueDate != "" {
 		due := "(due " + t.DueDate + ")"
 		switch {
 		case t.Overdue():
-			line += " " + paint(due+" OVERDUE", cRed)
+			line += " " + color(due+" OVERDUE", cRed)
 		case dueToday(t):
-			line += " " + paint(due, cYellow)
+			line += " " + color(due, cYellow)
 		default:
 			line += " " + due
 		}
 	}
 	if t.Repeat != "" {
-		line += " " + paint("~"+t.Repeat, cGray)
+		line += " " + color("~"+t.Repeat, cGray)
 	}
 	for _, tag := range t.Tags {
-		line += " " + paint("+"+tag, cCyan)
+		line += " " + color("+"+tag, cCyan)
 	}
 
 	if t.Done {
-		// Dim the whole line for completed tasks.
 		return paint(line, cDim)
 	}
 	return line
@@ -368,7 +413,7 @@ func handleDone(store *Store, args []string) {
 	}
 	rescheduled, err := store.Complete(id)
 	if err != nil {
-		fmt.Println(err)
+		fail(err)
 		return
 	}
 	if rescheduled {
@@ -385,7 +430,7 @@ func handleReopen(store *Store, args []string) {
 		return
 	}
 	if err := store.Reopen(id); err != nil {
-		fmt.Println(err)
+		fail(err)
 		return
 	}
 	fmt.Println("Reopened task", id)
@@ -397,7 +442,7 @@ func handleDelete(store *Store, args []string) {
 		return
 	}
 	if err := store.Delete(id); err != nil {
-		fmt.Println(err)
+		fail(err)
 		return
 	}
 	fmt.Println("Deleted task", id)
@@ -405,17 +450,17 @@ func handleDelete(store *Store, args []string) {
 
 func handleEdit(store *Store, args []string) {
 	if len(args) < 2 {
-		fmt.Println("Usage: taskman edit <id> <new text>")
+		fail("Usage: taskman edit <id> <new text>")
 		return
 	}
 	id, err := strconv.Atoi(args[0])
 	if err != nil {
-		fmt.Println("Invalid ID")
+		fail("Invalid ID")
 		return
 	}
 	text := strings.Join(args[1:], " ")
 	if err := store.Edit(id, text); err != nil {
-		fmt.Println(err)
+		fail(err)
 		return
 	}
 	fmt.Println("Updated task", id)
@@ -423,12 +468,12 @@ func handleEdit(store *Store, args []string) {
 
 func handleDue(store *Store, args []string) {
 	if len(args) < 2 {
-		fmt.Println("Usage: taskman due <id> <date|clear>")
+		fail("Usage: taskman due <id> <date|clear>")
 		return
 	}
 	id, err := strconv.Atoi(args[0])
 	if err != nil {
-		fmt.Println("Invalid ID")
+		fail("Invalid ID")
 		return
 	}
 
@@ -438,17 +483,23 @@ func handleDue(store *Store, args []string) {
 	} else {
 		d, perr := parseDueDate(due)
 		if perr != nil {
-			fmt.Println(perr)
+			fail(perr)
 			return
 		}
 		due = d
 	}
 
+	hadRepeat := false
+	if i, ferr := store.Find(id); ferr == nil {
+		hadRepeat = store.Tasks[i].Repeat != ""
+	}
 	if err := store.SetDue(id, due); err != nil {
-		fmt.Println(err)
+		fail(err)
 		return
 	}
-	if due == "" {
+	if due == "" && hadRepeat {
+		fmt.Println("Cleared due date and repeat for task", id)
+	} else if due == "" {
 		fmt.Println("Cleared due date for task", id)
 	} else {
 		fmt.Println("Set due date for task", id, "to", due)
@@ -457,12 +508,12 @@ func handleDue(store *Store, args []string) {
 
 func handlePriority(store *Store, args []string) {
 	if len(args) < 2 {
-		fmt.Println("Usage: taskman priority <id> <high|med|low|clear>")
+		fail("Usage: taskman priority <id> <high|med|low|clear>")
 		return
 	}
 	id, err := strconv.Atoi(args[0])
 	if err != nil {
-		fmt.Println("Invalid ID")
+		fail("Invalid ID")
 		return
 	}
 
@@ -470,14 +521,14 @@ func handlePriority(store *Store, args []string) {
 	if args[1] != "clear" {
 		p, perr := normalizePriority(args[1])
 		if perr != nil {
-			fmt.Println(perr)
+			fail(perr)
 			return
 		}
 		priority = p
 	}
 
 	if err := store.SetPriority(id, priority); err != nil {
-		fmt.Println(err)
+		fail(err)
 		return
 	}
 	if priority == "" {
@@ -489,12 +540,12 @@ func handlePriority(store *Store, args []string) {
 
 func handleRepeat(store *Store, args []string) {
 	if len(args) < 2 {
-		fmt.Println("Usage: taskman repeat <id> <daily|weekly|monthly|yearly|clear>")
+		fail("Usage: taskman repeat <id> <daily|weekly|monthly|yearly|clear>")
 		return
 	}
 	id, err := strconv.Atoi(args[0])
 	if err != nil {
-		fmt.Println("Invalid ID")
+		fail("Invalid ID")
 		return
 	}
 
@@ -502,7 +553,7 @@ func handleRepeat(store *Store, args []string) {
 	if args[1] != "clear" {
 		r, rerr := normalizeRepeat(args[1])
 		if rerr != nil {
-			fmt.Println(rerr)
+			fail(rerr)
 			return
 		}
 		repeat = r
@@ -512,14 +563,14 @@ func handleRepeat(store *Store, args []string) {
 	if repeat != "" {
 		if i, ferr := store.Find(id); ferr == nil {
 			if _, ok := store.Tasks[i].Due(); !ok {
-				fmt.Println("set a due date first (taskman due", args[0], "<date>)")
+				fail("set a due date first (taskman due", args[0], "<date>)")
 				return
 			}
 		}
 	}
 
 	if err := store.SetRepeat(id, repeat); err != nil {
-		fmt.Println(err)
+		fail(err)
 		return
 	}
 	if repeat == "" {
@@ -569,12 +620,12 @@ func handleStats(store *Store, args []string) {
 
 func handleTag(store *Store, args []string) {
 	if len(args) < 2 {
-		fmt.Println("Usage: taskman tag <id> [+add ...] [-remove ...]")
+		fail("Usage: taskman tag <id> [+add ...] [-remove ...]")
 		return
 	}
 	id, err := strconv.Atoi(args[0])
 	if err != nil {
-		fmt.Println("Invalid ID")
+		fail("Invalid ID")
 		return
 	}
 	var add, remove []string
@@ -585,12 +636,12 @@ func handleTag(store *Store, args []string) {
 		case strings.HasPrefix(a, "-") && len(a) > 1:
 			remove = append(remove, a[1:])
 		default:
-			fmt.Printf("tags must start with + (add) or - (remove); got %q\n", a)
+			failf("tags must start with + (add) or - (remove); got %q", a)
 			return
 		}
 	}
 	if err := store.UpdateTags(id, add, remove); err != nil {
-		fmt.Println(err)
+		fail(err)
 		return
 	}
 	fmt.Println("Updated tags for task", id)
@@ -598,7 +649,7 @@ func handleTag(store *Store, args []string) {
 
 func handleSearch(store *Store, args []string) {
 	if len(args) == 0 {
-		fmt.Println("Usage: taskman search <word>")
+		fail("Usage: taskman search <word>")
 		return
 	}
 	query := strings.ToLower(strings.Join(args, " "))
@@ -617,7 +668,7 @@ func handleSearch(store *Store, args []string) {
 func handleClearDone(store *Store, args []string) {
 	removed, err := store.ClearDone()
 	if err != nil {
-		fmt.Println(err)
+		fail(err)
 		return
 	}
 	if removed == 0 {
@@ -630,12 +681,12 @@ func handleClearDone(store *Store, args []string) {
 // parseID reads a single task ID from args, printing a usage message on error.
 func parseID(args []string, command string) (int, bool) {
 	if len(args) == 0 {
-		fmt.Printf("%s requires a task ID\n", command)
+		failf("%s requires a task ID", command)
 		return 0, false
 	}
 	id, err := strconv.Atoi(args[0])
 	if err != nil {
-		fmt.Println("Invalid ID")
+		fail("Invalid ID")
 		return 0, false
 	}
 	return id, true
