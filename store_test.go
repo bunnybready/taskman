@@ -180,7 +180,8 @@ func TestOverdue(t *testing.T) {
 
 func TestCompleteRecurringReschedules(t *testing.T) {
 	s := newTestStore(t)
-	if err := s.Add("standup", "2026-07-28", "", nil, RepeatWeekly); err != nil {
+	due := startOfToday().AddDate(0, 0, 3)
+	if err := s.Add("standup", due.Format(dateLayout), "", nil, RepeatWeekly); err != nil {
 		t.Fatal(err)
 	}
 	rescheduled, err := s.Complete(1)
@@ -193,8 +194,62 @@ func TestCompleteRecurringReschedules(t *testing.T) {
 	if s.Tasks[0].Done {
 		t.Error("recurring task should stay pending")
 	}
-	if got := s.Tasks[0].DueDate; got != "2026-08-04" {
-		t.Errorf("DueDate = %q, want 2026-08-04 (one week later)", got)
+	if got, want := s.Tasks[0].DueDate, due.AddDate(0, 0, 7).Format(dateLayout); got != want {
+		t.Errorf("DueDate = %q, want %s (one week later)", got, want)
+	}
+}
+
+func TestRollForwardSkipsPastOccurrences(t *testing.T) {
+	now := time.Date(2026, 8, 10, 15, 0, 0, 0, time.Local) // a Monday
+	cases := []struct {
+		due, repeat, want string
+	}{
+		{"2026-08-12", RepeatWeekly, "2026-08-19"},            // not yet due: one step
+		{"2026-08-10", RepeatDaily, "2026-08-11"},             // due today: tomorrow
+		{"2026-08-05", RepeatDaily, "2026-08-11"},             // 5 days late: tomorrow
+		{"2026-07-20", RepeatWeekly, "2026-08-17"},            // 3 weeks late
+		{"2026-08-10 09:00", RepeatDaily, "2026-08-11 09:00"}, // earlier today
+		{"2026-08-01 18:00", RepeatDaily, "2026-08-10 18:00"}, // later today still counts
+		{"2026-01-31", RepeatMonthly, "2026-08-28"},           // clamps along the way
+	}
+	for _, c := range cases {
+		task := Task{DueDate: c.due, Repeat: c.repeat}
+		if got := task.rollForward(now); got != c.want {
+			t.Errorf("rollForward(%s, %s) = %q, want %q", c.due, c.repeat, got, c.want)
+		}
+	}
+}
+
+func TestRollForwardWithUnknownRepeatStops(t *testing.T) {
+	task := Task{DueDate: "2020-01-01", Repeat: "fortnightly"}
+	if got := task.rollForward(time.Now()); got != "2020-01-01" {
+		t.Errorf("rollForward = %q, want unchanged", got)
+	}
+}
+
+func TestIDsStableAfterDeleteAndClearDone(t *testing.T) {
+	s := newTestStore(t)
+	mustAdd(t, s, "a")
+	mustAdd(t, s, "b")
+	mustAdd(t, s, "c")
+	mustAdd(t, s, "d")
+	if err := s.Delete(1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Complete(2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClearDone(); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []struct {
+		id   int
+		text string
+	}{{3, "c"}, {4, "d"}} {
+		i, err := s.Find(want.id)
+		if err != nil || s.Tasks[i].Text != want.text {
+			t.Errorf("task %d should still be %q", want.id, want.text)
+		}
 	}
 }
 

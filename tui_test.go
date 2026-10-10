@@ -51,3 +51,22 @@ func TestCtrlCQuitsFromInput(t *testing.T) {
 		t.Error("ctrl+c in add mode did not quit")
 	}
 }
+
+func TestAddParsesTags(t *testing.T) {
+	s := newTestStore(t)
+	var m tea.Model = newModel(s)
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a")})
+	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("buy milk +home +errands")})
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+
+	if len(s.Tasks) != 1 {
+		t.Fatalf("got %d tasks, want 1", len(s.Tasks))
+	}
+	got := s.Tasks[0]
+	if got.Text != "buy milk" {
+		t.Errorf("Text = %q, want %q", got.Text, "buy milk")
+	}
+	if len(got.Tags) != 2 || got.Tags[0] != "home" || got.Tags[1] != "errands" {
+		t.Errorf("Tags = %v, want [home errands]", got.Tags)
+	}
+}

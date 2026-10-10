@@ -167,7 +167,7 @@ type model struct {
 
 func newModel(store *Store) model {
 	ti := textinput.New()
-	ti.Placeholder = "Task text..."
+	ti.Placeholder = "Task text +tag..."
 	ti.CharLimit = 200
 	ti.PlaceholderStyle = subtleStyle
 
@@ -292,19 +292,26 @@ func (m *model) moveCursor(delta int) {
 	}
 }
 
-// parseFilterQuery splits a filter query into a lowercased free-text
-// substring to match against task names and a list of tags (from "+tag"
-// tokens) that a task must all carry.
-func parseFilterQuery(q string) (text string, tags []string) {
+// splitTags separates "+tag" tokens from the rest of s, returning the
+// remaining words joined by single spaces and the tag names.
+func splitTags(s string) (text string, tags []string) {
 	var words []string
-	for _, tok := range strings.Fields(q) {
+	for _, tok := range strings.Fields(s) {
 		if strings.HasPrefix(tok, "+") && len(tok) > 1 {
 			tags = append(tags, tok[1:])
 		} else {
 			words = append(words, tok)
 		}
 	}
-	return strings.ToLower(strings.Join(words, " ")), tags
+	return strings.Join(words, " "), tags
+}
+
+// parseFilterQuery splits a filter query into a lowercased free-text
+// substring to match against task names and a list of tags (from "+tag"
+// tokens) that a task must all carry.
+func parseFilterQuery(q string) (text string, tags []string) {
+	text, tags = splitTags(q)
+	return strings.ToLower(text), tags
 }
 
 func (m *model) refresh() {
@@ -475,7 +482,7 @@ func (m *model) cycleRepeat() {
 func (m *model) startAdd() {
 	m.mode = modeAdd
 	m.input.SetValue("")
-	m.input.Placeholder = "Task text..."
+	m.input.Placeholder = "Task text +tag..."
 	m.input.Focus()
 }
 
@@ -534,10 +541,15 @@ func (m *model) submitInput() {
 			m.input.Blur()
 			return
 		}
-		if err := m.store.Add(text, "", "", nil, ""); err != nil {
+		taskText, tags := splitTags(text)
+		if taskText == "" {
+			m.setError("task text can't be empty")
+			return
+		}
+		if err := m.store.Add(taskText, "", "", tags, ""); err != nil {
 			m.setError(err.Error())
 		} else {
-			m.setStatus("Added: " + text)
+			m.setStatus("Added: " + describeAdd(taskText, "", "", "", tags))
 		}
 	case modeEdit:
 		if text == "" {

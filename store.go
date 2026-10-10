@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 type Store struct {
@@ -169,8 +170,9 @@ func (s *Store) SetRepeat(id int, repeat string) error {
 }
 
 // Complete marks a task as done. For a recurring task with a due date it
-// instead rolls the due date forward to the next occurrence and leaves the
-// task pending; the returned bool reports whether that rescheduling happened.
+// instead rolls the due date forward to the next future occurrence and leaves
+// the task pending; the returned bool reports whether that rescheduling
+// happened.
 func (s *Store) Complete(id int) (rescheduled bool, err error) {
 	i, err := s.Find(id)
 	if err != nil {
@@ -179,7 +181,7 @@ func (s *Store) Complete(id int) (rescheduled bool, err error) {
 	t := &s.Tasks[i]
 	if t.Repeat != "" {
 		if _, ok := t.Due(); ok {
-			t.DueDate = t.nextDue()
+			t.DueDate = t.rollForward(time.Now())
 			return true, s.Save()
 		}
 	}
@@ -212,7 +214,6 @@ func (s *Store) ClearDone() (int, error) {
 	if removed == 0 {
 		return 0, nil
 	}
-	s.renumber()
 	return removed, s.Save()
 }
 
@@ -222,14 +223,5 @@ func (s *Store) Delete(id int) error {
 		return err
 	}
 	s.Tasks = append(s.Tasks[:i], s.Tasks[i+1:]...)
-	s.renumber()
 	return s.Save()
-}
-
-// renumber reassigns sequential IDs (1..N, in current slice order) after
-// tasks are removed, so IDs stay contiguous instead of leaving gaps.
-func (s *Store) renumber() {
-	for i := range s.Tasks {
-		s.Tasks[i].ID = i + 1
-	}
 }

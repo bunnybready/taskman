@@ -131,6 +131,27 @@ func (t Task) nextDue() string {
 	return nd.Format(dateLayout)
 }
 
+// rollForward advances the due value by the repeat interval at least once,
+// then keeps advancing until it lies after now (after today, for date-only
+// tasks). This way completing a task that is several intervals overdue
+// doesn't leave it still overdue.
+func (t Task) rollForward(now time.Time) string {
+	cutoff := now
+	if !t.hasTime() {
+		cutoff = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	}
+	for {
+		next := t.nextDue()
+		if next == t.DueDate {
+			return next // no repeat interval to advance by
+		}
+		t.DueDate = next
+		if d, _ := t.Due(); d.After(cutoff) {
+			return next
+		}
+	}
+}
+
 // addMonthsClamped adds n months to t, clamping the day to the last day of
 // the target month. time.AddDate would instead overflow (Jan 31 + 1 month =
 // Mar 3), skipping a month entirely.
