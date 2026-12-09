@@ -1,6 +1,6 @@
 # taskman
 
-A fast, keyboard-driven task manager for the terminal, written in Go.
+A task manager for the terminal written in Go.
 
 Use it as a classic command-line tool (`taskman add`, `taskman list`, …) or
 open the full-screen interactive mode with `taskman ui`. Tasks support due
